@@ -543,7 +543,7 @@
             </div>
             <div style="display:flex; gap:6px;">
               <input class="lobby-input" id="roomCodeInput" type="tel" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="รหัสห้อง 6 ตัว (ตัวเลข)" maxlength="6" />
-              <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px;">เข้าห้อง</button>
+              <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px; white-space:nowrap; flex-shrink:0;">เข้าห้อง</button>
             </div>
             <div id="roomWaitingBox" class="frame-slate" style="display:none; padding:10px; text-align:center; gap:8px;">
               <div style="font-size:11px; font-weight:900; color:#fffaf0;">ห้องที่สร้าง — รอผู้เล่นเข้าตามรหัส</div>
@@ -555,7 +555,7 @@
               </div>
             </div>
             <div id="lobbyStatus" style="font-weight:900; color:#5a312b;">สถานะ: พร้อมเชื่อมต่อ</div>
-            <button class="px-btn btn-slate" id="btnSimVs" style="padding:7px; font-size:11px;">เทสอนิเมชัน VS (ไม่ต้องใช้ Server)</button>
+            <button class="px-btn btn-slate" id="btnSimVs" style="padding:8px 10px; font-size:11px; line-height:1.35; white-space:normal;">เทส VS ออฟไลน์ (ไม่ต้องใช้ Server)</button>
           </div>
         </div>
       </div>
@@ -740,21 +740,97 @@
       });
 
       let audioCtx = null;
+      let bgmTimer = null;
+      let bgmStep = 0;
+
+      function ensureAudio() {
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return null;
+          audioCtx = new Ctx();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
       function beep(freq = 440, dur = 0.08, type = "square", gainVal = 0.06) {
         if (state.vol <= 0.01) return;
         try {
-          audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
+          const ctxA = ensureAudio();
+          if (!ctxA) return;
+          const now = ctxA.currentTime;
+          const osc = ctxA.createOscillator();
+          const gain = ctxA.createGain();
           osc.type = type;
-          osc.frequency.value = freq;
-          gain.gain.value = gainVal * state.vol;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.001, gainVal * state.vol), now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
           osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start();
-          osc.stop(audioCtx.currentTime + dur);
+          gain.connect(ctxA.destination);
+          osc.start(now);
+          osc.stop(now + dur + 0.02);
         } catch (_) {}
       }
+
+      function playClickSfx() {
+        beep(620, 0.045, "triangle", 0.045);
+        setTimeout(() => beep(880, 0.035, "sine", 0.025), 25);
+      }
+
+      const CHILL_NOTES = [
+        261.63, 329.63, 392.00, 493.88,
+        293.66, 349.23, 440.00, 523.25,
+        246.94, 329.63, 392.00, 493.88,
+        261.63, 392.00, 493.88, 587.33
+      ];
+
+      function playChillNote() {
+        if (state.vol <= 0.01) return;
+        try {
+          const ctxA = ensureAudio();
+          if (!ctxA || ctxA.state !== "running") return;
+          const now = ctxA.currentTime;
+          const freq = CHILL_NOTES[bgmStep % CHILL_NOTES.length];
+          bgmStep++;
+
+          const osc = ctxA.createOscillator();
+          const filter = ctxA.createBiquadFilter();
+          const gain = ctxA.createGain();
+
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(1100, now);
+
+          const peak = Math.max(0.001, 0.032 * state.vol);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(peak, now + 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(ctxA.destination);
+          osc.start(now);
+          osc.stop(now + 1.45);
+        } catch (_) {}
+      }
+
+      function startChillBgm() {
+        if (bgmTimer) return;
+        bgmTimer = setInterval(playChillNote, 580);
+      }
+
+      document.addEventListener("pointerdown", (e) => {
+        if (e.target && e.target.closest && e.target.closest("button, .char-card")) {
+          playClickSfx();
+        }
+        startChillBgm();
+        playChillNote();
+      }, { passive: true });
 
       function speakThai(text, onDone) {
         if (!("speechSynthesis" in window) || state.vol <= 0.01) {
@@ -1047,7 +1123,7 @@
             if (/ไม่พบ|not found|exist|invalid/i.test(msg)) {
               const codeTried = normalizeRoomCode(roomCodeInput.value) || net.code;
               document.getElementById("lobbyStatus").textContent =
-                `ไม่พบห้อง ${codeTried} — สาเหตุที่พบบ่อย: (1) เซิร์ฟเวอร์ Render พักเครื่อง/รีสตาร์ทแล้วล้างห้องในแรม (2) 2 เครื่องต่อคนละ instance หรือคนสร้างหลุดออกจากห้องรอ`;
+                `เซิร์ฟเวอร์ไม่พบห้อง ${codeTried} (ห้องในแรมอาจถูกรีเซ็ต) — ลองกด "สร้างห้อง" ใหม่ หรือกด "เทส VS ออฟไลน์"`;
             } else {
               document.getElementById("lobbyStatus").textContent = msg;
             }
@@ -1332,6 +1408,12 @@
         document.getElementById("lobbyStatus").textContent = `กำลังเข้าห้อง ${code}...`;
         connectWs(() => {
           net.ws.send(JSON.stringify({ type: "join_room", code, roomCode: code }));
+          setTimeout(() => {
+            if (!state.running && net.ws && net.ws.readyState === WebSocket.OPEN && net.role === "GUEST") {
+              document.getElementById("lobbyStatus").textContent =
+                `กำลังรอตอบกลับจากห้อง ${code}... หากยังเข้าไม่ได้ให้กด "สร้างห้อง" หรือ "เทส VS ออฟไลน์"`;
+            }
+          }, 1800);
         });
       });
       document.getElementById("btnCopyRoomCode").addEventListener("click", () => {
