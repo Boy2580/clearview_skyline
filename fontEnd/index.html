@@ -545,6 +545,15 @@
               <input class="lobby-input" id="roomCodeInput" inputmode="numeric" pattern="[0-9]*" placeholder="รหัสห้อง 6 ตัว (ตัวเลข)" maxlength="6" />
               <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px;">เข้าห้อง</button>
             </div>
+            <div id="roomWaitingBox" class="frame-slate" style="display:none; padding:10px; text-align:center; gap:8px;">
+              <div style="font-size:11px; font-weight:900; color:#fffaf0;">ห้องที่สร้าง — รอผู้เล่นเข้าตามรหัส</div>
+              <div id="waitingRoomCode" style="font-size:26px; font-weight:900; letter-spacing:4px; color:#ffe48f; text-shadow:2px 2px 0 #211413;">------</div>
+              <div id="waitingPlayersText" style="font-size:11px; font-weight:900; color:#fffaf0;">ผู้เล่นในห้อง: 1/2 (รออีกฝ่าย...)</div>
+              <div style="display:flex; gap:6px; justify-content:center;">
+                <button class="px-btn btn-gold" id="btnCopyRoomCode" style="padding:6px 10px; font-size:11px;">คัดลอกรหัส</button>
+                <button class="px-btn btn-crimson" id="btnCancelRoom" style="padding:6px 10px; font-size:11px;">ออกจากห้อง</button>
+              </div>
+            </div>
             <div id="lobbyStatus" style="font-weight:900; color:#5a312b;">สถานะ: พร้อมเชื่อมต่อ</div>
             <button class="px-btn btn-slate" id="btnSimVs" style="padding:7px; font-size:11px;">เทสอนิเมชัน VS (ไม่ต้องใช้ Server)</button>
           </div>
@@ -705,9 +714,9 @@
         }
       ];
 
-      // บังคับรหัสห้องให้เป็นตัวเลข 0-9 เท่านั้น (สูงสุด 6 หลัก)
+      // รองรับรหัสห้อง (ตัวเลข 0-9 หรือรหัสห้องจากเซิร์ฟเวอร์แบบไม่เพี้ยน)
       function sanitizeDigits(val) {
-        return String(val || "").replace(/[^0-9]/g, "").slice(0, 6);
+        return String(val || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
       }
       function generateNumericCode() {
         return String(Math.floor(100000 + Math.random() * 900000));
@@ -799,7 +808,39 @@
         time: 0
       };
 
-      const net = { ws: null, code: "", role: "SOLO", rivalName: "RIVAL" };
+      const net = { ws: null, code: "", role: "SOLO", rivalName: "RIVAL", inWaitingRoom: false };
+      const roomWaitingBox = document.getElementById("roomWaitingBox");
+      const waitingRoomCodeEl = document.getElementById("waitingRoomCode");
+      const waitingPlayersTextEl = document.getElementById("waitingPlayersText");
+      const lobbyControlsRow = document.querySelector("#lobbyOverlay .frame-paper > div:nth-child(3)");
+      const joinControlsRow = document.querySelector("#lobbyOverlay .frame-paper > div:nth-child(4)");
+      const playerNameInput = document.getElementById("playerName");
+
+      function normalizeRoomCode(raw) {
+        return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+      }
+
+      function enterWaitingRoom(code, hostName) {
+        const clean = normalizeRoomCode(code) || generateNumericCode();
+        net.code = clean;
+        net.inWaitingRoom = true;
+        roomCodeInput.value = clean;
+        waitingRoomCodeEl.textContent = clean;
+        waitingPlayersTextEl.textContent = `ผู้เล่นในห้อง: ${hostName || "HOST"} (1/2) — รออีกฝ่ายเข้าตามรหัส`;
+        roomWaitingBox.style.display = "grid";
+        if (lobbyControlsRow) lobbyControlsRow.style.display = "none";
+        if (joinControlsRow) joinControlsRow.style.display = "none";
+        playerNameInput.disabled = true;
+        document.getElementById("lobbyStatus").textContent = `อยู่ในหน้าห้อง ${clean} — ยังไม่เริ่มเกมจนกว่าจะมีผู้เล่นครบ`;
+      }
+
+      function leaveWaitingRoom() {
+        net.inWaitingRoom = false;
+        roomWaitingBox.style.display = "none";
+        if (lobbyControlsRow) lobbyControlsRow.style.display = "flex";
+        if (joinControlsRow) joinControlsRow.style.display = "flex";
+        playerNameInput.disabled = false;
+      }
 
       const LANES = 4;
       let dpr = 1, w = 360, h = 640, hitY = 520;
@@ -949,15 +990,23 @@
           let m;
           try { m = JSON.parse(ev.data); } catch { return; }
           if (m.type === "room_created") {
-            const digitsOnly = sanitizeDigits(m.code) || generateNumericCode();
-            net.code = digitsOnly;
-            roomCodeInput.value = digitsOnly;
-            document.getElementById("lobbyStatus").textContent = `สร้างห้องแล้ว: ${digitsOnly} (รอเพื่อน...)`;
+            const serverCode = normalizeRoomCode(m.code) || net.code || generateNumericCode();
+            net.role = "HOST";
+            enterWaitingRoom(serverCode, name);
+          } else if (m.type === "room_joined" || m.type === "player_joined") {
+            const serverCode = normalizeRoomCode(m.code) || net.code;
+            net.code = serverCode;
+            const oppName = (m.opponent && m.opponent.name) || (m.player && m.player.name) || "RIVAL";
+            net.rivalName = oppName;
+            waitingPlayersTextEl.textContent = `ผู้เล่นในห้อง: 2/2 (${name} vs ${oppName}) กำลังเริ่ม...`;
+            document.getElementById("lobbyStatus").textContent = `ผู้เล่นครบแล้ว! เข้าสู่ห้อง ${serverCode}`;
           } else if (m.type === "queued") {
+            leaveWaitingRoom();
             document.getElementById("lobbyStatus").textContent = "กำลังจับคู่ผู้เล่น...";
           } else if (m.type === "matched") {
-            net.code = sanitizeDigits(m.code) || m.code;
-            net.role = m.role;
+            leaveWaitingRoom();
+            net.code = normalizeRoomCode(m.code) || m.code;
+            net.role = m.role || "GUEST";
             net.rivalName = (m.opponent && m.opponent.name) || "RIVAL";
             state.mode = "duel";
             document.getElementById("lobbyStatus").textContent = `จับคู่สำเร็จ! ห้อง ${net.code}`;
@@ -977,8 +1026,18 @@
             showToast("ถูกส่งควันป่วน!");
           } else if (m.type === "opponent_left") {
             showToast("อีกฝ่ายออกจากห้อง");
+            if (state.running) {
+              state.running = false;
+              state.paused = false;
+              showOverlay("lobby");
+              if (net.code) enterWaitingRoom(net.code, name);
+            }
           } else if (m.type === "error") {
-            document.getElementById("lobbyStatus").textContent = m.message || "เกิดข้อผิดพลาด";
+            const msg = m.message || "เกิดข้อผิดพลาด";
+            document.getElementById("lobbyStatus").textContent = msg;
+            if (/ไม่พบ|not found/i.test(msg)) {
+              document.getElementById("lobbyStatus").textContent = `ไม่พบห้อง ${normalizeRoomCode(roomCodeInput.value)} (ตรวจรหัสหรือให้คนสร้างห้องอยู่ในหน้าห้องรอ)`;
+            }
           }
         };
         ws.onerror = () => {
@@ -1229,21 +1288,44 @@
       });
 
       document.getElementById("btnCreateRoom").addEventListener("click", () => {
-        const code = sanitizeDigits(roomCodeInput.value) || generateNumericCode();
+        const code = normalizeRoomCode(roomCodeInput.value) || generateNumericCode();
         roomCodeInput.value = code;
+        net.role = "HOST";
+        enterWaitingRoom(code, playerNameInput.value.trim() || "BOY");
         connectWs(() => net.ws.send(JSON.stringify({ type: "create_room", code })));
       });
       document.getElementById("btnQuickMatch").addEventListener("click", () => {
+        leaveWaitingRoom();
         connectWs(() => net.ws.send(JSON.stringify({ type: "quick_match" })));
       });
       document.getElementById("btnJoinRoom").addEventListener("click", () => {
-        const code = sanitizeDigits(roomCodeInput.value);
+        const code = normalizeRoomCode(roomCodeInput.value);
         roomCodeInput.value = code;
         if (!code) {
-          document.getElementById("lobbyStatus").textContent = "กรอกรหัสห้องเป็นตัวเลขก่อน";
+          document.getElementById("lobbyStatus").textContent = "กรอกรหัสห้องก่อน";
           return;
         }
-        connectWs(() => net.ws.send(JSON.stringify({ type: "join_room", code })));
+        net.role = "GUEST";
+        connectWs(() => {
+          net.ws.send(JSON.stringify({ type: "join_room", code }));
+          net.ws.send(JSON.stringify({ type: "join", roomCode: code }));
+        });
+      });
+      document.getElementById("btnCopyRoomCode").addEventListener("click", () => {
+        const code = net.code || normalizeRoomCode(roomCodeInput.value);
+        if (!code) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).catch(() => {});
+        }
+        showToast(`คัดลอกรหัส ${code} แล้ว`);
+      });
+      document.getElementById("btnCancelRoom").addEventListener("click", () => {
+        if (net.ws && net.ws.readyState === WebSocket.OPEN && net.code) {
+          net.ws.send(JSON.stringify({ type: "leave_room", code: net.code }));
+        }
+        net.code = "";
+        leaveWaitingRoom();
+        document.getElementById("lobbyStatus").textContent = "ออกจากห้องแล้ว";
       });
       document.getElementById("btnSimVs").addEventListener("click", () => {
         const name = document.getElementById("playerName").value.trim() || "BOY";
