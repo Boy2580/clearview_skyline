@@ -542,7 +542,7 @@
               <button class="px-btn btn-gold" id="btnQuickMatch" style="flex:1; padding:8px;">จับคู่ไว</button>
             </div>
             <div style="display:flex; gap:6px;">
-              <input class="lobby-input" id="roomCodeInput" inputmode="numeric" pattern="[0-9]*" placeholder="รหัสห้อง 6 ตัว (ตัวเลข)" maxlength="6" />
+              <input class="lobby-input" id="roomCodeInput" type="tel" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="รหัสห้อง 6 ตัว (ตัวเลข)" maxlength="6" />
               <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px;">เข้าห้อง</button>
             </div>
             <div id="roomWaitingBox" class="frame-slate" style="display:none; padding:10px; text-align:center; gap:8px;">
@@ -714,13 +714,18 @@
         }
       ];
 
-      // รองรับรหัสห้อง (ตัวเลข 0-9 หรือรหัสห้องจากเซิร์ฟเวอร์แบบไม่เพี้ยน)
+      // บังคับรหัสห้องบนมือถือและเดสก์ท็อปให้เป็นตัวเลข 0-9 เท่านั้น (สูงสุด 6 หลัก)
       function sanitizeDigits(val) {
-        return String(val || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+        return String(val || "").replace(/[^0-9]/g, "").slice(0, 6);
       }
       function generateNumericCode() {
         return String(Math.floor(100000 + Math.random() * 900000));
       }
+      roomCodeInput.addEventListener("beforeinput", (e) => {
+        if (e.data && /[^0-9]/.test(e.data)) {
+          e.preventDefault();
+        }
+      });
       roomCodeInput.addEventListener("input", () => {
         const cleaned = sanitizeDigits(roomCodeInput.value);
         if (roomCodeInput.value !== cleaned) roomCodeInput.value = cleaned;
@@ -817,7 +822,7 @@
       const playerNameInput = document.getElementById("playerName");
 
       function normalizeRoomCode(raw) {
-        return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+        return sanitizeDigits(raw);
       }
 
       function enterWaitingRoom(code, hostName) {
