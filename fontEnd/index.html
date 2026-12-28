@@ -527,7 +527,7 @@
         </div>
       </div>
 
-      <!-- WebSocket Lobby -->
+      <!-- WebSocket Lobby (ซ่อนช่อง wsUrl และรับเฉพาะตัวเลขในรหัสห้อง) -->
       <div class="overlay hidden" id="lobbyOverlay">
         <div class="modal frame-wood">
           <div class="modal-top">
@@ -535,14 +535,14 @@
             <button class="px-btn btn-crimson icon-btn" id="btnCloseLobby">✕</button>
           </div>
           <div class="frame-paper" style="padding:9px; display:grid; gap:7px; font-size:12px;">
-            <input class="lobby-input" id="wsUrl" value="wss://clearview-skyline.onrender.com" />
+            <input id="wsUrl" type="hidden" value="wss://clearview-skyline.onrender.com" />
             <input class="lobby-input" id="playerName" placeholder="ชื่อผู้เล่น" value="BOY" maxlength="14" />
             <div style="display:flex; gap:6px;">
               <button class="px-btn btn-lime" id="btnCreateRoom" style="flex:1; padding:8px;">สร้างห้อง</button>
               <button class="px-btn btn-gold" id="btnQuickMatch" style="flex:1; padding:8px;">จับคู่ไว</button>
             </div>
             <div style="display:flex; gap:6px;">
-              <input class="lobby-input" id="roomCodeInput" placeholder="รหัสห้อง 6 ตัว" maxlength="6" style="text-transform:uppercase;" />
+              <input class="lobby-input" id="roomCodeInput" inputmode="numeric" pattern="[0-9]*" placeholder="รหัสห้อง 6 ตัว (ตัวเลข)" maxlength="6" />
               <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px;">เข้าห้อง</button>
             </div>
             <div id="lobbyStatus" style="font-weight:900; color:#5a312b;">สถานะ: พร้อมเชื่อมต่อ</div>
@@ -562,6 +562,21 @@
           <div class="vs-card right">
             <div class="vs-avatar">P2</div>
             <div class="vs-name" id="vsNameRight">RIVAL</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Opponent KO Overlay (ปุ่ม ดู / ยอมแพ้แล้วจบเกม) -->
+      <div class="overlay hidden" id="opponentKoOverlay">
+        <div class="modal frame-wood">
+          <div class="modal-top"><div class="ribbon">KNOCKOUT!</div></div>
+          <div class="frame-paper" style="padding:12px; text-align:center; font-size:13px; font-weight:900; line-height:1.5;">
+            <span id="koOpponentName">RIVAL</span> แพ้แล้ว (HP หมด)!<br/>
+            คุณต้องการดู/เล่นต่อ หรือยอมแพ้แล้วจบเกมทันที
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="px-btn btn-slate" id="btnWatchGame" style="flex:1; padding:11px; font-size:14px;">ดู</button>
+            <button class="px-btn btn-crimson" id="btnSurrenderEnd" style="flex:1; padding:11px; font-size:13px;">ยอมแพ้แล้วจบเกม</button>
           </div>
         </div>
       </div>
@@ -649,11 +664,13 @@
       const ctx = canvas.getContext("2d");
       const toastEl = document.getElementById("toast");
       const quizReasonEl = document.getElementById("quizReason");
+      const roomCodeInput = document.getElementById("roomCodeInput");
 
       const overlays = {
         start: document.getElementById("startOverlay"),
         lobby: document.getElementById("lobbyOverlay"),
         vs: document.getElementById("vsOverlay"),
+        ko: document.getElementById("opponentKoOverlay"),
         options: document.getElementById("optionsOverlay"),
         quiz: document.getElementById("quizOverlay"),
         codex: document.getElementById("codexOverlay"),
@@ -687,6 +704,19 @@
           reason: "ข้อที่แล้วผิดเพราะควันบุหรี่มือสองยังมีสารพิษและอนุภาคที่ระคายเคืองทางเดินหายใจของทุกคนที่อยู่ใกล้"
         }
       ];
+
+      // บังคับช่องรหัสห้องให้ใส่ได้เฉพาะตัวเลข 0-9
+      function sanitizeDigits(val) {
+        return String(val || "").replace(/\D+/g, "").slice(0, 6);
+      }
+      roomCodeInput.addEventListener("input", () => {
+        roomCodeInput.value = sanitizeDigits(roomCodeInput.value);
+      });
+      roomCodeInput.addEventListener("paste", (e) => {
+        e.preventDefault();
+        const pasted = (e.clipboardData || window.clipboardData).getData("text") || "";
+        roomCodeInput.value = sanitizeDigits(roomCodeInput.value + pasted);
+      });
 
       let audioCtx = null;
       function beep(freq = 440, dur = 0.08, type = "square", gainVal = 0.06) {
@@ -733,6 +763,7 @@
         paused: false,
         quizActive: false,
         quizSpeaking: false,
+        koPromptShown: false,
         mode: "solo",
         themeIndex: 0,
         score: 0,
@@ -860,10 +891,20 @@
         state.paused = false;
         state.quizActive = false;
         state.quizSpeaking = false;
+        state.koPromptShown = false;
         showOverlay(null);
         updateHud();
         beep(587, 0.12, "triangle", 0.08);
         showToast(`BG: ${BG_THEMES[state.themeIndex].id}`);
+      }
+
+      function openOpponentKoPrompt() {
+        if (!state.running || state.koPromptShown) return;
+        state.koPromptShown = true;
+        state.paused = true;
+        document.getElementById("koOpponentName").textContent = net.rivalName || "RIVAL";
+        showOverlay("ko");
+        beep(740, 0.14, "triangle", 0.08);
       }
 
       function playVsClash(leftName, rightName, onDone) {
@@ -914,7 +955,14 @@
             playVsClash(name, net.rivalName, () => startGame());
           } else if (m.type === "opponent_state") {
             state.botScore = m.score;
+            if (typeof m.hp === "number" && m.hp <= 0 && !state.koPromptShown && state.running) {
+              openOpponentKoPrompt();
+            }
             updateHud();
+          } else if (m.type === "opponent_ko") {
+            openOpponentKoPrompt();
+          } else if (m.type === "match_end") {
+            finishGame();
           } else if (m.type === "incoming_attack") {
             state.items.push({ lane: (m.lane || 0) % 4, kind: "smoke", y: -38, vy: 260 * state.speedScale, rot: 0 });
             showToast("ถูกส่งควันป่วน!");
@@ -1150,15 +1198,38 @@
       document.getElementById("btnLobby").addEventListener("click", () => { state.paused = true; showOverlay("lobby"); });
       document.getElementById("btnCloseLobby").addEventListener("click", () => { state.paused = state.quizActive; showOverlay(state.quizActive ? "quiz" : (state.running ? null : "start")); });
 
+      // ปุ่มตอนอีกฝั่งแพ้: ดู / ยอมแพ้แล้วจบเกม
+      document.getElementById("btnWatchGame").addEventListener("click", () => {
+        state.paused = false;
+        showOverlay(null);
+        showToast("โหมดดูต่อ");
+        if (net.ws && net.ws.readyState === WebSocket.OPEN && net.code) {
+          net.ws.send(JSON.stringify({ type: "watch_after_ko" }));
+        }
+      });
+
+      document.getElementById("btnSurrenderEnd").addEventListener("click", () => {
+        if (net.ws && net.ws.readyState === WebSocket.OPEN && net.code) {
+          net.ws.send(JSON.stringify({ type: "surrender_end_match" }));
+        }
+        finishGame();
+      });
+
       document.getElementById("btnCreateRoom").addEventListener("click", () => {
-        connectWs(() => net.ws.send(JSON.stringify({ type: "create_room" })));
+        const code = sanitizeDigits(roomCodeInput.value);
+        roomCodeInput.value = code;
+        connectWs(() => net.ws.send(JSON.stringify({ type: "create_room", code })));
       });
       document.getElementById("btnQuickMatch").addEventListener("click", () => {
         connectWs(() => net.ws.send(JSON.stringify({ type: "quick_match" })));
       });
       document.getElementById("btnJoinRoom").addEventListener("click", () => {
-        const code = document.getElementById("roomCodeInput").value.trim().toUpperCase();
-        if (!code) return;
+        const code = sanitizeDigits(roomCodeInput.value);
+        roomCodeInput.value = code;
+        if (!code) {
+          document.getElementById("lobbyStatus").textContent = "กรอกรหัสห้องเป็นตัวเลขก่อน";
+          return;
+        }
         connectWs(() => net.ws.send(JSON.stringify({ type: "join_room", code })));
       });
       document.getElementById("btnSimVs").addEventListener("click", () => {
