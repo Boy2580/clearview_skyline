@@ -707,18 +707,22 @@
 
       // บังคับรหัสห้องให้เป็นตัวเลข 0-9 เท่านั้น (สูงสุด 6 หลัก)
       function sanitizeDigits(val) {
-        return String(val || "").replace(/\D+/g, "").slice(0, 6);
+        return String(val || "").replace(/[^0-9]/g, "").slice(0, 6);
       }
       function generateNumericCode() {
         return String(Math.floor(100000 + Math.random() * 900000));
       }
       roomCodeInput.addEventListener("input", () => {
-        roomCodeInput.value = sanitizeDigits(roomCodeInput.value);
+        const cleaned = sanitizeDigits(roomCodeInput.value);
+        if (roomCodeInput.value !== cleaned) roomCodeInput.value = cleaned;
       });
       roomCodeInput.addEventListener("paste", (e) => {
         e.preventDefault();
         const pasted = (e.clipboardData || window.clipboardData).getData("text") || "";
-        roomCodeInput.value = sanitizeDigits(roomCodeInput.value + pasted);
+        const start = roomCodeInput.selectionStart ?? roomCodeInput.value.length;
+        const end = roomCodeInput.selectionEnd ?? roomCodeInput.value.length;
+        const next = roomCodeInput.value.slice(0, start) + pasted + roomCodeInput.value.slice(end);
+        roomCodeInput.value = sanitizeDigits(next);
       });
 
       let audioCtx = null;
@@ -1179,6 +1183,10 @@
 
       const KEY_TO_LANE = { KeyA: 0, KeyS: 1, KeyD: 2, KeyF: 3, Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
       window.addEventListener("keydown", e => {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) {
+          return;
+        }
         if (e.code === "Space") { e.preventDefault(); triggerBreath(); return; }
         if (Object.prototype.hasOwnProperty.call(KEY_TO_LANE, e.code)) {
           e.preventDefault();
