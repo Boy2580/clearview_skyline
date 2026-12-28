@@ -705,9 +705,12 @@
         }
       ];
 
-      // บังคับช่องรหัสห้องให้ใส่ได้เฉพาะตัวเลข 0-9
+      // บังคับรหัสห้องให้เป็นตัวเลข 0-9 เท่านั้น (สูงสุด 6 หลัก)
       function sanitizeDigits(val) {
         return String(val || "").replace(/\D+/g, "").slice(0, 6);
+      }
+      function generateNumericCode() {
+        return String(Math.floor(100000 + Math.random() * 900000));
       }
       roomCodeInput.addEventListener("input", () => {
         roomCodeInput.value = sanitizeDigits(roomCodeInput.value);
@@ -942,16 +945,18 @@
           let m;
           try { m = JSON.parse(ev.data); } catch { return; }
           if (m.type === "room_created") {
-            net.code = m.code;
-            document.getElementById("lobbyStatus").textContent = `สร้างห้องแล้ว: ${m.code} (รอเพื่อน...)`;
+            const digitsOnly = sanitizeDigits(m.code) || generateNumericCode();
+            net.code = digitsOnly;
+            roomCodeInput.value = digitsOnly;
+            document.getElementById("lobbyStatus").textContent = `สร้างห้องแล้ว: ${digitsOnly} (รอเพื่อน...)`;
           } else if (m.type === "queued") {
             document.getElementById("lobbyStatus").textContent = "กำลังจับคู่ผู้เล่น...";
           } else if (m.type === "matched") {
-            net.code = m.code;
+            net.code = sanitizeDigits(m.code) || m.code;
             net.role = m.role;
             net.rivalName = (m.opponent && m.opponent.name) || "RIVAL";
             state.mode = "duel";
-            document.getElementById("lobbyStatus").textContent = `จับคู่สำเร็จ! ห้อง ${m.code}`;
+            document.getElementById("lobbyStatus").textContent = `จับคู่สำเร็จ! ห้อง ${net.code}`;
             playVsClash(name, net.rivalName, () => startGame());
           } else if (m.type === "opponent_state") {
             state.botScore = m.score;
@@ -1216,7 +1221,7 @@
       });
 
       document.getElementById("btnCreateRoom").addEventListener("click", () => {
-        const code = sanitizeDigits(roomCodeInput.value);
+        const code = sanitizeDigits(roomCodeInput.value) || generateNumericCode();
         roomCodeInput.value = code;
         connectWs(() => net.ws.send(JSON.stringify({ type: "create_room", code })));
       });
