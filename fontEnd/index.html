@@ -542,7 +542,7 @@
               <button class="px-btn btn-gold" id="btnQuickMatch" style="flex:1; padding:8px;">จับคู่ไว</button>
             </div>
             <div style="display:flex; gap:6px;">
-              <input class="lobby-input" id="roomCodeInput" type="tel" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="รหัสห้อง 6 ตัว (ตัวเลข)" maxlength="6" />
+              <input class="lobby-input" id="roomCodeInput" type="tel" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="รหัสห้อง (ตัวเลข)" maxlength="6" />
               <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px; white-space:nowrap; flex-shrink:0;">เข้าห้อง</button>
             </div>
             <div id="roomWaitingBox" class="frame-slate" style="display:none; padding:10px; text-align:center; gap:8px;">
@@ -714,7 +714,7 @@
         }
       ];
 
-      // บังคับรหัสห้องบนมือถือและเดสก์ท็อปให้เป็นตัวเลข 0-9 เท่านั้น (สูงสุด 6 หลัก)
+      // รับตัวเลข 0-9 สำหรับรหัสห้อง (รองรับตั้งแต่ 3-6 หลักเหมือนรหัสเดิม เช่น 753)
       function sanitizeDigits(val) {
         return String(val || "").replace(/[^0-9]/g, "").slice(0, 6);
       }
@@ -1386,10 +1386,13 @@
         const code = normalizeRoomCode(roomCodeInput.value) || generateNumericCode();
         roomCodeInput.value = code;
         net.role = "HOST";
+        net.code = code;
         net.lastAction = { type: "create_room", code };
         enterWaitingRoom(code, playerNameInput.value.trim() || "BOY");
         document.getElementById("lobbyStatus").textContent = `กำลังสร้างห้อง ${code} บนเซิร์ฟเวอร์...`;
-        connectWs(() => net.ws.send(JSON.stringify({ type: "create_room", code, roomCode: code })));
+        connectWs(() => {
+          net.ws.send(JSON.stringify({ type: "create_room", code, roomCode: code }));
+        });
       });
       document.getElementById("btnQuickMatch").addEventListener("click", () => {
         leaveWaitingRoom();
@@ -1397,23 +1400,34 @@
         connectWs(() => net.ws.send(JSON.stringify({ type: "quick_match" })));
       });
       document.getElementById("btnJoinRoom").addEventListener("click", () => {
-        const code = normalizeRoomCode(roomCodeInput.value);
-        roomCodeInput.value = code;
+        const raw = String(roomCodeInput.value || "").trim();
+        const code = normalizeRoomCode(raw) || raw;
+        roomCodeInput.value = normalizeRoomCode(raw);
         if (!code) {
-          document.getElementById("lobbyStatus").textContent = "กรอกรหัสห้อง 6 หลักก่อน";
+          document.getElementById("lobbyStatus").textContent = "กรอกรหัสห้องก่อน";
           return;
         }
         net.role = "GUEST";
+        net.code = code;
         net.lastAction = { type: "join_room", code };
         document.getElementById("lobbyStatus").textContent = `กำลังเข้าห้อง ${code}...`;
         connectWs(() => {
-          net.ws.send(JSON.stringify({ type: "join_room", code, roomCode: code }));
+          const payload = JSON.stringify({ type: "join_room", code, roomCode: code });
+          net.ws.send(payload);
+          setTimeout(() => {
+            if (!state.running && net.ws && net.ws.readyState === WebSocket.OPEN && net.role === "GUEST") {
+              // ลองส่งรูปแบบ join เผื่อเซิร์ฟเวอร์เวอร์ชันเก่า (เหมือน index1) ฟังคนละ event
+              try {
+                net.ws.send(JSON.stringify({ type: "join", code, roomCode: code }));
+              } catch (_) {}
+            }
+          }, 600);
           setTimeout(() => {
             if (!state.running && net.ws && net.ws.readyState === WebSocket.OPEN && net.role === "GUEST") {
               document.getElementById("lobbyStatus").textContent =
-                `กำลังรอตอบกลับจากห้อง ${code}... หากยังเข้าไม่ได้ให้กด "สร้างห้อง" หรือ "เทส VS ออฟไลน์"`;
+                `ยังเข้าห้อง ${code} ไม่ได้ — หากอีกเครื่องเพิ่งรีเฟรช/ปิดหน้าจอ ห้องบนเซิร์ฟเวอร์อาจถูกลบแล้ว ให้กด "สร้างห้อง" ใหม่`;
             }
-          }, 1800);
+          }, 2200);
         });
       });
       document.getElementById("btnCopyRoomCode").addEventListener("click", () => {
