@@ -542,7 +542,7 @@
               <button class="px-btn btn-gold" id="btnQuickMatch" style="flex:1; padding:8px;">จับคู่ไว</button>
             </div>
             <div style="display:flex; gap:6px;">
-              <input class="lobby-input" id="roomCodeInput" type="tel" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="รหัสห้อง (ตัวเลข)" maxlength="6" />
+              <input class="lobby-input" id="roomCodeInput" type="text" inputmode="text" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="รหัสห้อง เช่น EE7698" maxlength="10" style="text-transform:uppercase;" />
               <button class="px-btn btn-slate" id="btnJoinRoom" style="padding:8px 12px; white-space:nowrap; flex-shrink:0;">เข้าห้อง</button>
             </div>
             <div id="roomWaitingBox" class="frame-slate" style="display:none; padding:10px; text-align:center; gap:8px;">
@@ -550,8 +550,8 @@
               <div id="waitingRoomCode" style="font-size:26px; font-weight:900; letter-spacing:4px; color:#ffe48f; text-shadow:2px 2px 0 #211413;">------</div>
               <div id="waitingPlayersText" style="font-size:11px; font-weight:900; color:#fffaf0;">ผู้เล่นในห้อง: 1/2 (รออีกฝ่าย...)</div>
               <div style="display:flex; gap:6px; justify-content:center;">
-                <button class="px-btn btn-gold" id="btnCopyRoomCode" style="padding:6px 10px; font-size:11px;">คัดลอกรหัส</button>
-                <button class="px-btn btn-crimson" id="btnCancelRoom" style="padding:6px 10px; font-size:11px;">ออกจากห้อง</button>
+                <button class="px-btn btn-gold" id="btnCopyRoomCode" style="padding:7px 10px; font-size:11px; white-space:nowrap; line-height:1.2;">คัดลอกรหัส</button>
+                <button class="px-btn btn-crimson" id="btnCancelRoom" style="padding:7px 10px; font-size:11px; white-space:nowrap; line-height:1.2;">ออกจากห้อง</button>
               </div>
             </div>
             <div id="lobbyStatus" style="font-weight:900; color:#5a312b;">สถานะ: พร้อมเชื่อมต่อ</div>
@@ -714,20 +714,20 @@
         }
       ];
 
-      // รับตัวเลข 0-9 สำหรับรหัสห้อง (รองรับตั้งแต่ 3-6 หลักเหมือนรหัสเดิม เช่น 753)
-      function sanitizeDigits(val) {
-        return String(val || "").replace(/[^0-9]/g, "").slice(0, 6);
+      // รับตัวอักษร A-Z และตัวเลข 0-9 สำหรับรหัสห้อง เช่น EE7698
+      function sanitizeRoomCode(val) {
+        return String(val || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10);
       }
-      function generateNumericCode() {
-        return String(Math.floor(100000 + Math.random() * 900000));
+      function generateRoomCode() {
+        return "EE" + String(Math.floor(1000 + Math.random() * 9000));
       }
       roomCodeInput.addEventListener("beforeinput", (e) => {
-        if (e.data && /[^0-9]/.test(e.data)) {
+        if (e.data && /[^A-Za-z0-9]/.test(e.data)) {
           e.preventDefault();
         }
       });
       roomCodeInput.addEventListener("input", () => {
-        const cleaned = sanitizeDigits(roomCodeInput.value);
+        const cleaned = sanitizeRoomCode(roomCodeInput.value);
         if (roomCodeInput.value !== cleaned) roomCodeInput.value = cleaned;
       });
       roomCodeInput.addEventListener("paste", (e) => {
@@ -736,7 +736,7 @@
         const start = roomCodeInput.selectionStart ?? roomCodeInput.value.length;
         const end = roomCodeInput.selectionEnd ?? roomCodeInput.value.length;
         const next = roomCodeInput.value.slice(0, start) + pasted + roomCodeInput.value.slice(end);
-        roomCodeInput.value = sanitizeDigits(next);
+        roomCodeInput.value = sanitizeRoomCode(next);
       });
 
       let audioCtx = null;
@@ -898,15 +898,16 @@
       const playerNameInput = document.getElementById("playerName");
 
       function normalizeRoomCode(raw) {
-        return sanitizeDigits(raw);
+        return sanitizeRoomCode(raw);
       }
 
       function enterWaitingRoom(code, hostName) {
-        const clean = normalizeRoomCode(code) || generateNumericCode();
+        const clean = normalizeRoomCode(code) || generateRoomCode();
         net.code = clean;
         net.inWaitingRoom = true;
         roomCodeInput.value = clean;
         waitingRoomCodeEl.textContent = clean;
+        waitingRoomCodeEl.style.fontSize = clean.length > 6 ? "20px" : "26px;";
         waitingPlayersTextEl.textContent = `ผู้เล่นในห้อง: ${hostName || "HOST"} (1/2) — รออีกฝ่ายเข้าตามรหัส`;
         roomWaitingBox.style.display = "grid";
         if (lobbyControlsRow) lobbyControlsRow.style.display = "none";
@@ -1073,7 +1074,7 @@
           if (m.type === "room_created") {
             const rawCode = String(m.code ?? m.roomCode ?? m.room ?? net.serverCode ?? net.code ?? "").trim();
             net.serverCode = rawCode;
-            const serverCode = normalizeRoomCode(rawCode) || rawCode || generateNumericCode();
+            const serverCode = normalizeRoomCode(rawCode) || rawCode || generateRoomCode();
             net.role = "HOST";
             enterWaitingRoom(serverCode, name);
             document.getElementById("lobbyStatus").textContent = `สร้างห้องสำเร็จ (${rawCode || serverCode}) — รออีกฝ่าย...`;
@@ -1383,7 +1384,7 @@
       });
 
       document.getElementById("btnCreateRoom").addEventListener("click", () => {
-        const code = normalizeRoomCode(roomCodeInput.value) || generateNumericCode();
+        const code = normalizeRoomCode(roomCodeInput.value) || generateRoomCode();
         roomCodeInput.value = code;
         net.role = "HOST";
         net.code = code;
